@@ -85,7 +85,7 @@
   ],
   "packageManager": "pnpm@12.15.0",
   "devDependencies": {
-    "@types/node": "^22.20.8",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "tsx": "^4.23.16",
     "typescript": "^5.9.3"
