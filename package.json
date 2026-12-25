@@ -1,0 +1,38 @@
+{
+  "name": "ai-quota-clock",
+  "version": "1.0.0",
+  "description": "AI Quota Clock widget for Raycast",
+  "title": "AI Quota Clock",
+  "icon": "quota.png",
+  "categories": [
+    "Developer Tools"
+  ],
+  "commands": [],
+  "widgets": [
+    {
+      "name": "quotas",
+      "title": "AI Quota Clock",
+      "description": "Shows Claude Code, Codex and Boundless quota usage",
+      "interval": "1m"
+    }
+  ],
+  "scripts": {
+    "test": "tsx --test test/*.test.ts",
+    "build": "ray build -e dist",
+    "dev": "ray develop",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": [],
+  "author": "local",
+  "license": "ISC",
+  "dependencies": {
+    "@raycast/api": "2.18.1",
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3"
+  },
+  "devDependencies": {
+    "@esbuild/darwin-arm64": "0.28.2"
+  }
+}
