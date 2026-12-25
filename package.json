@@ -1,7 +1,7 @@
 {
   "name": "ai-quota-clock",
   "version": "1.0.0",
-  "description": "AI Quota Clock widget for Raycast",
+  "description": "Track Claude Code, Codex, and Boundless usage and reset times in Raycast.",
   "title": "AI Quota Clock",
   "icon": "quota.png",
   "categories": [
@@ -32,9 +32,18 @@
           "title": "Claude Code Window",
           "description": "Which Claude Code usage window to show",
           "data": [
-            { "title": "Auto (5h first)", "value": "auto" },
-            { "title": "5 hours", "value": "5h" },
-            { "title": "Weekly", "value": "weekly" }
+            {
+              "title": "Auto (5h first)",
+              "value": "auto"
+            },
+            {
+              "title": "5 hours",
+              "value": "5h"
+            },
+            {
+              "title": "Weekly",
+              "value": "weekly"
+            }
           ]
         },
         {
@@ -60,21 +69,25 @@
   ],
   "scripts": {
     "test": "tsx --test test/*.test.ts",
-    "build": "ray build -e dist",
+    "build": "ray build -e dist --exit-on-error -o dist",
     "dev": "ray develop",
     "typecheck": "tsc --noEmit"
   },
   "keywords": [],
-  "author": "local",
-  "license": "ISC",
+  "author": "U5K492",
+  "license": "MIT",
   "dependencies": {
-    "@raycast/api": "2.18.1",
+    "@raycast/api": "2.18.1"
+  },
+  "private": true,
+  "platforms": [
+    "macOS"
+  ],
+  "packageManager": "pnpm@12.15.0",
+  "devDependencies": {
     "@types/node": "^22.20.8",
     "@types/react": "^19.3.4",
     "tsx": "^4.23.16",
     "typescript": "^5.9.3"
-  },
-  "devDependencies": {
-    "@esbuild/darwin-arm64": "0.28.2"
   }
 }
