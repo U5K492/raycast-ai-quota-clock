@@ -25,6 +25,19 @@
           "description": "Show Claude Code quota"
         },
         {
+          "name": "claudeWindow",
+          "type": "dropdown",
+          "required": false,
+          "default": "auto",
+          "title": "Claude Code Window",
+          "description": "Which Claude Code usage window to show",
+          "data": [
+            { "title": "Auto (5h first)", "value": "auto" },
+            { "title": "5 hours", "value": "5h" },
+            { "title": "Weekly", "value": "weekly" }
+          ]
+        },
+        {
           "name": "showCodex",
           "type": "checkbox",
           "required": false,

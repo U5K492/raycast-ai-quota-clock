@@ -33,7 +33,7 @@ test('生データから Claude Code / Codex / Boundless の 3 行を組み立�
   assert.deepEqual(collectUsageRows(raw, NOW), [
     {
       id: 'claude-code',
-      title: 'Claude Code',
+      title: 'Claude Code 5h',
       detail: '37% · 2h 15m',
     },
     {
@@ -60,7 +60,7 @@ test('Claude Code は古いキャッシュを 10 分以上たったときだけ�
 
   assert.deepEqual(collectUsageRows(staleRaw, NOW)[0], {
     id: 'claude-code',
-    title: 'Claude Code',
+    title: 'Claude Code 5h',
     detail: '11% · 30m · cache 1h 10m',
   })
 })

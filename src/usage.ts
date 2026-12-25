@@ -8,6 +8,7 @@ export type QuotaPreferences = {
   showClaude?: boolean
   showCodex?: boolean
   showBoundless?: boolean
+  claudeWindow?: 'auto' | '5h' | 'weekly'
 }
 
 export function isSourceEnabled(value: boolean | undefined): boolean {
@@ -25,8 +26,10 @@ export type UsageRawSources = {
 }
 
 type ClaudeUsage = {
-  sessionUsage: number
-  sessionResetAt: string
+  sessionUsage?: unknown
+  sessionResetAt?: unknown
+  weeklyUsage?: unknown
+  weeklyResetAt?: unknown
 }
 
 type CodexRateLimit = {
@@ -93,33 +96,63 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function claudeRow(files: unknown, now: Date): UsageRow {
-  const title = 'Claude Code'
-  if (!Array.isArray(files) || files.length === 0) return unavailableRow('claude-code', title)
+type ClaudeWindow = {
+  percent: number
+  resetAtMs: number
+}
+
+function claudeWindowPair(
+  usage: Partial<ClaudeUsage>,
+  usageKey: 'sessionUsage' | 'weeklyUsage',
+  resetKey: 'sessionResetAt' | 'weeklyResetAt',
+): ClaudeWindow | null {
+  const percent = usage[usageKey]
+  const resetAtMs = parseDateMs(usage[resetKey])
+  if (!validPercent(percent) || resetAtMs === null) return null
+  return { percent, resetAtMs }
+}
+
+function claudeRow(files: unknown, now: Date, windowPreference: 'auto' | '5h' | 'weekly' = 'auto'): UsageRow {
+  const selectedTitle = windowPreference === '5h' ? 'Claude Code 5h' : windowPreference === 'weekly' ? 'Claude Code 7d' : 'Claude Code'
+  if (!Array.isArray(files) || files.length === 0) return unavailableRow('claude-code', selectedTitle)
   const newest = [...files]
     .filter((file) => isObject(file) && typeof file.contents === 'string' && validTimestampMs(file.mtimeMs))
     .sort((a, b) => Number(b.mtimeMs) - Number(a.mtimeMs))[0]
-  if (!newest) return unavailableRow('claude-code', title)
+  if (!newest) return unavailableRow('claude-code', selectedTitle)
   let usage: unknown
   try {
     usage = JSON.parse(newest.contents as string)
   } catch {
-    return unavailableRow('claude-code', title)
+    return unavailableRow('claude-code', selectedTitle)
   }
-  if (!isObject(usage)) return unavailableRow('claude-code', title)
+  if (!isObject(usage)) return unavailableRow('claude-code', selectedTitle)
   const typed = usage as Partial<ClaudeUsage>
-  const sessionUsage = typed.sessionUsage
-  if (!validPercent(sessionUsage)) return unavailableRow('claude-code', title)
-  const resetAtMs = parseDateMs(typed.sessionResetAt)
-  if (resetAtMs === null) return unavailableRow('claude-code', title)
-  const resetMs = resetAtMs - now.getTime()
-  if (resetMs <= 0) return { id: 'claude-code', title, detail: WAITING }
+  const session = claudeWindowPair(typed, 'sessionUsage', 'sessionResetAt')
+  const weekly = claudeWindowPair(typed, 'weeklyUsage', 'weeklyResetAt')
+  let chosen: ClaudeWindow | null = null
+  let title = 'Claude Code'
+  if (windowPreference === '5h') {
+    chosen = session
+    title = 'Claude Code 5h'
+  } else if (windowPreference === 'weekly') {
+    chosen = weekly
+    title = 'Claude Code 7d'
+  } else if (session) {
+    chosen = session
+    title = 'Claude Code 5h'
+  } else if (weekly) {
+    chosen = weekly
+    title = 'Claude Code 7d'
+  }
+  if (!chosen) return unavailableRow('claude-code', title)
+  const resetMs = chosen.resetAtMs - now.getTime()
   const ageMs = now.getTime() - Number(newest.mtimeMs)
   const cache = ageMs >= 10 * 60_000 ? ` · cache ${formatCountdown(ageMs)}` : ''
+  if (resetMs <= 0) return { id: 'claude-code', title, detail: `${WAITING}${cache}` }
   return {
     id: 'claude-code',
     title,
-    detail: `${formatPercent(sessionUsage)} · ${formatCountdown(resetMs)}${cache}`,
+    detail: `${formatPercent(chosen.percent)} · ${formatCountdown(resetMs)}${cache}`,
   }
 }
 
@@ -201,7 +234,7 @@ export function collectUsageRows(
   const sources = (raw ?? {}) as Partial<UsageRawSources>
   const rows: UsageRow[] = []
   if (isSourceEnabled(preferences?.showClaude)) {
-    rows.push(safeRow(() => claudeRow(sources.claude, now), 'claude-code', 'Claude Code'))
+    rows.push(safeRow(() => claudeRow(sources.claude, now, preferences?.claudeWindow), 'claude-code', 'Claude Code'))
   }
   if (isSourceEnabled(preferences?.showCodex)) {
     rows.push(safeRow(() => codexRow(sources.codex, now), 'codex', 'Codex'))
