@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+pnpm install --frozen-lockfile --ignore-scripts
+exec pnpm dev

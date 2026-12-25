@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
+import { version } from "../package.json";
 import { isSourceEnabled, type QuotaPreferences, type UsageRawSources } from "./usage";
 
 const TIMEOUT_MS = 6000;
@@ -170,7 +171,7 @@ async function readCodex(): Promise<string> {
         clientInfo: {
           name: "ai-quota-clock",
           title: "AI Quota Clock",
-          version: "1.0.0",
+          version,
         },
       },
     });
