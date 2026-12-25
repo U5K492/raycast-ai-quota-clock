@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import type { UsageRawSources } from "./usage";
+import { isSourceEnabled, type QuotaPreferences, type UsageRawSources } from "./usage";
 
 const TIMEOUT_MS = 6000;
 const NODE_BIN = join(homedir(), ".local/share/mise/installs/node/lts/bin/node");
@@ -182,11 +182,29 @@ async function readBoundless(): Promise<string> {
   }
 }
 
-export async function readSources(): Promise<UsageRawSources> {
+export type SourceReaders = {
+  claude: () => Promise<UsageRawSources["claude"]>;
+  codex: () => Promise<string>;
+  boundless: () => Promise<string>;
+};
+
+const DEFAULT_READERS: SourceReaders = {
+  claude: readClaude,
+  codex: readCodex,
+  boundless: readBoundless,
+};
+
+export async function readSources(
+  preferences?: QuotaPreferences,
+  readers: SourceReaders = DEFAULT_READERS,
+): Promise<UsageRawSources> {
+  const readClaudeSource = isSourceEnabled(preferences?.showClaude);
+  const readCodexSource = isSourceEnabled(preferences?.showCodex);
+  const readBoundlessSource = isSourceEnabled(preferences?.showBoundless);
   const [claude, codex, boundless] = await Promise.all([
-    readClaude().catch(() => []),
-    readCodex().catch(() => ""),
-    readBoundless().catch(() => ""),
+    readClaudeSource ? readers.claude().catch(() => []) : [],
+    readCodexSource ? readers.codex().catch(() => "") : "",
+    readBoundlessSource ? readers.boundless().catch(() => "") : "",
   ]);
   return { claude, codex, boundless };
 }

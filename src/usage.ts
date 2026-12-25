@@ -4,6 +4,16 @@ export type UsageRow = {
   detail: string
 }
 
+export type QuotaPreferences = {
+  showClaude?: boolean
+  showCodex?: boolean
+  showBoundless?: boolean
+}
+
+export function isSourceEnabled(value: boolean | undefined): boolean {
+  return value !== false
+}
+
 export type UsageRawSources = {
   claude: Array<{
     path: string
@@ -183,11 +193,21 @@ function safeRow(build: () => UsageRow, id: UsageRow['id'], title: string): Usag
   }
 }
 
-export function collectUsageRows(raw: UsageRawSources, now: Date): UsageRow[] {
+export function collectUsageRows(
+  raw: UsageRawSources,
+  now: Date,
+  preferences?: QuotaPreferences,
+): UsageRow[] {
   const sources = (raw ?? {}) as Partial<UsageRawSources>
-  return [
-    safeRow(() => claudeRow(sources.claude, now), 'claude-code', 'Claude Code'),
-    safeRow(() => codexRow(sources.codex, now), 'codex', 'Codex'),
-    safeRow(() => boundlessRow(sources.boundless, now), 'boundless', 'Boundless'),
-  ]
+  const rows: UsageRow[] = []
+  if (isSourceEnabled(preferences?.showClaude)) {
+    rows.push(safeRow(() => claudeRow(sources.claude, now), 'claude-code', 'Claude Code'))
+  }
+  if (isSourceEnabled(preferences?.showCodex)) {
+    rows.push(safeRow(() => codexRow(sources.codex, now), 'codex', 'Codex'))
+  }
+  if (isSourceEnabled(preferences?.showBoundless)) {
+    rows.push(safeRow(() => boundlessRow(sources.boundless, now), 'boundless', 'Boundless'))
+  }
+  return rows
 }

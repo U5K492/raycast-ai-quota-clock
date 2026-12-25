@@ -13,7 +13,36 @@
       "name": "quotas",
       "title": "AI Quota Clock",
       "description": "Shows Claude Code, Codex and Boundless quota usage",
-      "interval": "1m"
+      "interval": "1m",
+      "preferences": [
+        {
+          "name": "showClaude",
+          "type": "checkbox",
+          "required": false,
+          "default": true,
+          "label": "Claude Code",
+          "title": "Claude Code",
+          "description": "Show Claude Code quota"
+        },
+        {
+          "name": "showCodex",
+          "type": "checkbox",
+          "required": false,
+          "default": true,
+          "label": "Codex",
+          "title": "Codex",
+          "description": "Show Codex quota"
+        },
+        {
+          "name": "showBoundless",
+          "type": "checkbox",
+          "required": false,
+          "default": true,
+          "label": "Boundless",
+          "title": "Boundless",
+          "description": "Show Boundless quota"
+        }
+      ]
     }
   ],
   "scripts": {
