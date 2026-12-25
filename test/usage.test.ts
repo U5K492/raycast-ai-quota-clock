@@ -26,7 +26,9 @@ const raw: UsageRawSources = {
       },
     },
   }),
-  boundless: 'plan: Pro, used $25.1250, left $74.8750, until 2027-01-24T06:21:31.000Z, overage off\nextra line',
+  boundless: JSON.stringify({
+    plan: { used: 25.125, left: 74.875, period_end: '2027-01-24T06:21:31.000Z' },
+  }),
 }
 
 test('生データから Claude Code / Codex / Boundless の 3 行を組み立てる', () => {
@@ -221,7 +223,9 @@ test('不正な日時の行だけ取得不可になる', () => {
     codex: JSON.stringify({
       rateLimits: { primary: { usedPercent: 42, resetsAt: Number.NaN } },
     }),
-    boundless: 'plan: Pro, used $25.1250, left $74.8750, until not-a-date, overage off',
+    boundless: JSON.stringify({
+      plan: { used: 25.125, left: 74.875, period_end: 'not-a-date' },
+    }),
   }
 
   const rows = collectUsageRows(invalidDateRaw, NOW)
@@ -245,7 +249,9 @@ test('リセット時刻を過ぎた行は古い割合ではなく更新待ち�
         },
       },
     }),
-    boundless: 'plan: Pro, used $25.1250, left $74.8750, until 2027-01-22T02:59:59.000Z, overage off',
+    boundless: JSON.stringify({
+      plan: { used: 25.125, left: 74.875, period_end: '2027-01-22T02:59:59.000Z' },
+    }),
   }
 
   const rows = collectUsageRows(expiredRaw, NOW)
@@ -263,6 +269,26 @@ test('次のスナップショットで残り時間が減り、壊れた行以�
   assert.equal(detailById(first, 'boundless'), '25% $25.13 · 2d 4h')
   assert.equal(detailById(next, 'boundless'), '25% $25.13 · 2d 4h')
   assert.equal(detailById(next, 'codex'), '取得不可')
+})
+
+test('Boundless は plan の数値と ISO 日時だけを有効とする', () => {
+  const cases: unknown[] = [
+    { plan: { used: -1, left: 10, period_end: '2027-01-24T06:00:00Z' } },
+    { plan: { used: 1, left: Number.NaN, period_end: '2027-01-24T06:00:00Z' } },
+    { plan: { used: 0, left: 0, period_end: '2027-01-24T06:00:00Z' } },
+    { plan: { used: '1', left: 10, period_end: '2027-01-24T06:00:00Z' } },
+    { plan: { used: 1, left: 10, period_end: '2027/01/24' } },
+    { plan: { used: 1, left: 10 } },
+    { used: 1, left: 10, period_end: '2027-01-24T06:00:00Z' },
+  ]
+
+  for (const value of cases) {
+    const rows = collectUsageRows({ ...raw, boundless: JSON.stringify(value) }, NOW)
+    assert.equal(detailById(rows, 'boundless'), '取得不可')
+  }
+
+  const validRows = collectUsageRows({ ...raw, boundless: JSON.stringify({ plan: { used: 20, left: 80, period_end: '2030-01-01T00:00:00Z' } }) }, NOW)
+  assert.equal(detailById(validRows, 'boundless'), '20% $20.00 · 1074d 21h')
 })
 
 test('formatCountdown は分を切り上げて h/m と d/h の境界を切り替える', () => {

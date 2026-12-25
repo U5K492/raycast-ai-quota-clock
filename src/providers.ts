@@ -1,5 +1,6 @@
 import { execFile, spawn } from "node:child_process";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -7,12 +8,9 @@ import { promisify } from "node:util";
 import { isSourceEnabled, type QuotaPreferences, type UsageRawSources } from "./usage";
 
 const TIMEOUT_MS = 6000;
-const NODE_BIN = join(homedir(), ".local/share/mise/installs/node/lts/bin/node");
 const CODEX_BIN = join(homedir(), ".local/bin/codex");
-const BOUNDLESS_SCRIPT = join(
-  homedir(),
-  ".agents/skills/boundless/scripts/boundless.mjs",
-);
+const CODEX_FALLBACK_BINS = ["/opt/homebrew/bin/codex", "/usr/local/bin/codex"];
+const BOUNDLESS_CREDITS_URL = "https://api.inference.boundless.network/v1/credits";
 const execFileAsync = promisify(execFile);
 
 async function readClaude(): Promise<UsageRawSources["claude"]> {
@@ -60,10 +58,25 @@ async function readClaude(): Promise<UsageRawSources["claude"]> {
   );
 }
 
-function readCodex(): Promise<string> {
+async function resolveCodexBin(): Promise<string> {
+  try {
+    await access(CODEX_BIN, constants.X_OK);
+    return CODEX_BIN;
+  } catch {}
+  for (const bin of CODEX_FALLBACK_BINS) {
+    try {
+      await access(bin, constants.X_OK);
+      return bin;
+    } catch {}
+  }
+  return CODEX_BIN;
+}
+
+async function readCodex(): Promise<string> {
+  const codexBin = await resolveCodexBin();
   return new Promise((resolve, reject) => {
     const child = spawn(
-      CODEX_BIN,
+      codexBin,
       ["app-server", "--listen", "stdio://"],
       { shell: false, stdio: ["pipe", "pipe", "ignore"] },
     );
@@ -164,21 +177,78 @@ function readCodex(): Promise<string> {
   });
 }
 
-async function readBoundless(): Promise<string> {
-  try {
-    const { stdout } = await execFileAsync(
-      NODE_BIN,
-      [BOUNDLESS_SCRIPT, "credits"],
-      {
-        encoding: "utf8",
-        timeout: TIMEOUT_MS,
-        killSignal: "SIGKILL",
-        shell: false,
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+async function readBoundlessKey(): Promise<string> {
+  const { stdout } = await execFileAsync(
+    "/usr/bin/security",
+    ["find-generic-password", "-s", "boundless-api-key", "-w"],
+    {
+      encoding: "utf8",
+      timeout: TIMEOUT_MS,
+      killSignal: "SIGKILL",
+      shell: false,
+    },
+  );
+  return stdout.trim();
+}
+
+export type BoundlessReaderDeps = {
+  fetch?: typeof fetch;
+  readKey?: () => Promise<string>;
+  timeoutMs?: number;
+};
+
+export async function readBoundless(
+  deps: BoundlessReaderDeps = {},
+): Promise<string> {
+  const fetchImpl = deps.fetch ?? globalThis.fetch;
+  const readKey = deps.readKey ?? readBoundlessKey;
+  const timeoutMs = deps.timeoutMs ?? TIMEOUT_MS;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const performRequest = async (): Promise<string> => {
+    const key = (await readKey()).trim();
+    if (!key) throw new Error("boundless credits failed");
+    const response = await fetchImpl(BOUNDLESS_CREDITS_URL, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${key}` },
+      redirect: "error",
+      signal: controller.signal,
+    });
+    if (response.status >= 300 && response.status < 400) {
+      throw new Error("boundless credits failed");
+    }
+    if (!response.ok) throw new Error("boundless credits failed");
+    const body: unknown = await response.json();
+    if (!isRecord(body) || !isRecord(body.plan)) {
+      throw new Error("boundless credits failed");
+    }
+    const plan = body.plan;
+    return JSON.stringify({
+      plan: {
+        used: plan.used,
+        left: plan.left,
+        period_end: plan.period_end,
       },
-    );
-    return stdout;
+    });
+  };
+
+  try {
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error("boundless credits failed"));
+      }, timeoutMs);
+    });
+    return await Promise.race([performRequest(), timeout]);
   } catch {
     throw new Error("boundless credits failed");
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 

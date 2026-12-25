@@ -194,23 +194,34 @@ function codexRow(contents: unknown, now: Date): UsageRow {
   }
 }
 
+function isIsoDate(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return false
+  return Number.isFinite(Date.parse(value))
+}
+
 function boundlessRow(output: unknown, now: Date): UsageRow {
   const title = 'Boundless'
   if (typeof output !== 'string' || output === '') return unavailableRow('boundless', title)
-  const line = output.split(/\r?\n/)[0] ?? ''
-  const usedMatch = /used \$(\d+(?:\.\d+)?)/.exec(line)
-  const leftMatch = /left \$(\d+(?:\.\d+)?)/.exec(line)
-  const untilMatch = /until ([^,\s]+)/.exec(line)
-  if (!usedMatch || !leftMatch || !untilMatch) return unavailableRow('boundless', title)
-  const used = Number(usedMatch[1])
-  const left = Number(leftMatch[1])
-  if (!Number.isFinite(used) || !Number.isFinite(left)) return unavailableRow('boundless', title)
-  const resetAtMs = parseDateMs(untilMatch[1])
-  if (resetAtMs === null) return unavailableRow('boundless', title)
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(output)
+  } catch {
+    return unavailableRow('boundless', title)
+  }
+  if (!isObject(parsed) || !isObject(parsed.plan)) return unavailableRow('boundless', title)
+  const used = parsed.plan.used
+  const left = parsed.plan.left
+  const periodEnd = parsed.plan.period_end
+  if (typeof used !== 'number' || !Number.isFinite(used) || used < 0) return unavailableRow('boundless', title)
+  if (typeof left !== 'number' || !Number.isFinite(left) || left < 0) return unavailableRow('boundless', title)
+  const total = used + left
+  if (!Number.isFinite(total) || total <= 0) return unavailableRow('boundless', title)
+  if (!isIsoDate(periodEnd)) return unavailableRow('boundless', title)
+  const resetAtMs = Date.parse(periodEnd)
   const resetMs = resetAtMs - now.getTime()
   if (resetMs <= 0) return { id: 'boundless', title, detail: WAITING }
-  const total = used + left
-  const percentage = total > 0 ? (used / total) * 100 : 0
+  const percentage = (used / total) * 100
   return {
     id: 'boundless',
     title,
