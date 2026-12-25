@@ -1,7 +1,9 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { promisify } from "node:util";
 import type { UsageRawSources } from "./usage";
 
 const TIMEOUT_MS = 6000;
@@ -11,27 +13,7 @@ const BOUNDLESS_SCRIPT = join(
   homedir(),
   ".agents/skills/boundless/scripts/boundless.mjs",
 );
-
-function spawnOptions() {
-  return {
-    shell: false,
-    detached: process.platform !== "win32",
-  };
-}
-
-function killProcessTree(child: ChildProcess) {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  if (process.platform !== "win32" && child.pid) {
-    try {
-      process.kill(-child.pid, "SIGKILL");
-      return;
-    } catch {
-      child.kill("SIGKILL");
-      return;
-    }
-  }
-  child.kill("SIGKILL");
-}
+const execFileAsync = promisify(execFile);
 
 async function readClaude(): Promise<UsageRawSources["claude"]> {
   const dir = join(homedir(), ".cache/ccstatusline");
@@ -83,27 +65,28 @@ function readCodex(): Promise<string> {
     const child = spawn(
       CODEX_BIN,
       ["app-server", "--listen", "stdio://"],
-      { ...spawnOptions(), stdio: ["pipe", "pipe", "pipe"] },
+      { shell: false, stdio: ["pipe", "pipe", "ignore"] },
     );
+    const lines = createInterface({
+      input: child.stdout,
+      crlfDelay: Infinity,
+    });
     let settled = false;
-    let buffer = "";
-    let stderr = "";
 
     const cleanup = () => {
       clearTimeout(timer);
-      child.stdout.removeAllListeners();
-      child.stderr.removeAllListeners();
-      child.removeAllListeners();
-      child.stdin.end();
-      killProcessTree(child);
-      if (child.pid && process.platform !== "win32") child.unref();
+      lines.close();
+      try {
+        child.stdin.end();
+      } catch {}
+      child.kill("SIGKILL");
     };
 
-    const fail = (error: Error) => {
+    const fail = (message: string) => {
       if (settled) return;
       settled = true;
       cleanup();
-      reject(error);
+      reject(new Error(message));
     };
 
     const succeed = (value: string) => {
@@ -113,76 +96,56 @@ function readCodex(): Promise<string> {
       resolve(value);
     };
 
-    const timer = setTimeout(() => {
-      fail(new Error("codex app-server timed out"));
-    }, TIMEOUT_MS);
+    const timer = setTimeout(
+      () => fail("codex app-server timed out"),
+      TIMEOUT_MS,
+    );
 
     const send = (message: unknown) => {
       if (settled) return;
-      child.stdin.write(`${JSON.stringify(message)}\n`);
+      child.stdin.write(`${JSON.stringify(message)}\n`, (error) => {
+        if (error) fail("codex app-server failed");
+      });
     };
 
-    child.on("error", (error) => fail(error));
-    child.on("exit", (code, signal) => {
-      if (!settled) {
-        fail(
-          new Error(
-            `codex app-server exited (${code ?? signal ?? "unknown"})${stderr ? `: ${stderr.trim()}` : ""}`,
-          ),
-        );
+    child.on("error", () => fail("codex app-server failed"));
+    child.on("exit", () => fail("codex app-server exited"));
+    child.stdin.on("error", () => fail("codex app-server failed"));
+
+    lines.on("line", (rawLine) => {
+      if (settled) return;
+      const line = rawLine.trim();
+      if (!line) return;
+
+      let message: {
+        id?: number;
+        result?: unknown;
+        error?: unknown;
+      };
+      try {
+        message = JSON.parse(line);
+      } catch {
+        return;
       }
-    });
-    child.stdin.on("error", () => undefined);
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString();
-    });
-    child.stdout.on("data", (chunk: Buffer) => {
-      buffer += chunk.toString();
-      let newline = buffer.indexOf("\n");
-      while (newline >= 0) {
-        const line = buffer.slice(0, newline).trim();
-        buffer = buffer.slice(newline + 1);
-        newline = buffer.indexOf("\n");
-        if (!line) continue;
 
-        let message: {
-          id?: number;
-          result?: unknown;
-          error?: { message?: string };
-        };
-        try {
-          message = JSON.parse(line);
-        } catch {
-          continue;
+      if (message.id === 1) {
+        if (message.error) {
+          fail("codex initialize failed");
+          return;
         }
-
-        if (message.id === 1) {
-          if (message.error) {
-            fail(
-              new Error(
-                `codex initialize failed: ${message.error.message ?? "unknown error"}`,
-              ),
-            );
-            return;
-          }
-          send({ jsonrpc: "2.0", method: "initialized", params: {} });
-          send({
-            jsonrpc: "2.0",
-            id: 2,
-            method: "account/rateLimits/read",
-            params: {},
-          });
-        } else if (message.id === 2) {
-          if (message.error) {
-            fail(
-              new Error(
-                `codex rate limits failed: ${message.error.message ?? "unknown error"}`,
-              ),
-            );
-            return;
-          }
-          succeed(JSON.stringify(message.result));
+        send({ jsonrpc: "2.0", method: "initialized", params: {} });
+        send({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "account/rateLimits/read",
+          params: {},
+        });
+      } else if (message.id === 2) {
+        if (message.error) {
+          fail("codex rate limits failed");
+          return;
         }
+        succeed(JSON.stringify(message.result));
       }
     });
 
@@ -201,63 +164,22 @@ function readCodex(): Promise<string> {
   });
 }
 
-function readBoundless(): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(NODE_BIN, [BOUNDLESS_SCRIPT, "credits"], {
-      ...spawnOptions(),
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let settled = false;
-    let stdout = "";
-    let stderr = "";
-
-    const cleanup = () => {
-      clearTimeout(timer);
-      child.stdout.removeAllListeners();
-      child.stderr.removeAllListeners();
-      child.removeAllListeners();
-      killProcessTree(child);
-      if (child.pid && process.platform !== "win32") child.unref();
-    };
-
-    const fail = (error: Error) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(error);
-    };
-
-    const succeed = (value: string) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      resolve(value);
-    };
-
-    const timer = setTimeout(() => {
-      fail(new Error("boundless credits timed out"));
-    }, TIMEOUT_MS);
-
-    child.on("error", (error) => fail(error));
-    child.on("close", (code, signal) => {
-      if (settled) return;
-      if (code === 0) {
-        succeed(stdout);
-      } else {
-        fail(
-          new Error(
-            `boundless credits exited (${code ?? signal ?? "unknown"})${stderr ? `: ${stderr.trim()}` : ""}`,
-          ),
-        );
-      }
-    });
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString();
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString();
-    });
-  });
+async function readBoundless(): Promise<string> {
+  try {
+    const { stdout } = await execFileAsync(
+      NODE_BIN,
+      [BOUNDLESS_SCRIPT, "credits"],
+      {
+        encoding: "utf8",
+        timeout: TIMEOUT_MS,
+        killSignal: "SIGKILL",
+        shell: false,
+      },
+    );
+    return stdout;
+  } catch {
+    throw new Error("boundless credits failed");
+  }
 }
 
 export async function readSources(): Promise<UsageRawSources> {
