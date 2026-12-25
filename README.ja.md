@@ -6,23 +6,20 @@
 
 macOS 版 Raycast の検索画面で、Claude Code、Codex、Boundless の使用量とリセットまでの残り時間を確認できます。ウィジェットは 1 分ごとに更新をリクエストします。
 
-次の表は架空のデータを使った表示例です。
-
-| サービス | 使用量 | リセットまで |
-| --- | ---: | ---: |
-| Claude Code 5h | 37% | 2 時間 15 分 |
-| Codex 7d | 42% | 1 日 3 時間 |
-| Boundless | 25%（25.13 ドル） | 2 日 4 時間 |
+![架空の使用率、利用額、リセットまでの時間を示す表示例](media/widget.svg)
 
 ## インストール方法
 
 Mac にウィジェット対応の [Raycast](https://www.raycast.com/)、Git、Node.js 24、pnpm 12.15.0 を用意します。初期設定では 3 サービスとも有効です。追加する前に[使用量の取得先](#使用量の取得先)を確認し、使うサービスだけ準備してください。
 
+初回更新から、ウィジェットはキーチェーンの `boundless-api-key` を読み、Boundless の API に送信します。Codex の認証と外部通信は Codex CLI が担います。Claude Code はローカルのキャッシュだけを読みます。
+
+[GitHub Releases](https://github.com/U5K492/raycast-ai-usage/releases) で使うタグを選び、例の `v0.1.0` を置き換えてください。リリース前に main を試す場合は `--branch v0.1.0` を省きます。
+
 ```sh
-git clone https://github.com/U5K492/raycast-ai-usage.git
+git clone --branch v0.1.0 https://github.com/U5K492/raycast-ai-usage.git
 cd raycast-ai-usage
-pnpm install --frozen-lockfile --ignore-scripts
-pnpm dev
+sh scripts/install.sh
 ```
 
 1. ビルドが終わったら Raycast の「Manage Widgets」で「AI Quota Clock」を追加する
@@ -32,7 +29,17 @@ pnpm dev
    自動選択では 5 時間枠の使用率かリセット時刻が欠けていると週次枠を使う
    手動で選んだ場合はその枠だけを表示する
 
-ターミナルで Ctrl+C を押すとファイルの変更監視が止まります。ソースコードを更新したら再び `pnpm dev` を実行してください。
+ビルド後に Ctrl+C を押すと、ファイルの変更監視が止まります。
+
+## 更新方法
+
+更新は手動です。変更監視を止め、GitHub で認証処理、通信先、依存パッケージの差分を確認します。リポジトリのルートで、次のタグを更新先に置き換えて実行してください。
+
+```sh
+sh scripts/update.sh v0.1.0
+```
+
+未コミットの変更や未追跡のファイルがあると更新は止まります。スクリプトは origin から指定したタグを取得し、その版に切り替えてインストールをやり直します。初回も更新時も `pnpm install --frozen-lockfile --ignore-scripts` のあとに `pnpm dev` を実行します。
 
 ## 使用量の取得先
 

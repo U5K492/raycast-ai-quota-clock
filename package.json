@@ -1,6 +1,6 @@
 {
   "name": "ai-quota-clock",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "description": "Track Claude Code, Codex, and Boundless usage and reset times in Raycast.",
   "title": "AI Quota Clock",
   "icon": "quota.png",

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="484" height="88" viewBox="0 0 484 88">
+  <rect width="484" height="88" rx="14" fill="#404040"/>
+  <g font-family="system-ui, sans-serif" font-size="15" font-weight="500" fill="#fafafa">
+    <text x="14" y="27">Claude Code 5h</text>
+    <text x="14" y="49">Codex 7d</text>
+    <text x="14" y="71">Boundless</text>
+    <g text-anchor="end" fill="#cecece">
+      <text x="470" y="27">37% · 2h 15m</text>
+      <text x="470" y="49">42% · 1d 3h</text>
+      <text x="470" y="71">25% $25.13 · 2d 4h</text>
+    </g>
+  </g>
+</svg>
