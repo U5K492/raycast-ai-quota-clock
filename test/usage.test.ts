@@ -108,6 +108,163 @@ test('0 でない小さい割合は 0% に丸めない', () => {
   assert.equal(collectUsageRows(tinyRaw, NOW)[0].detail, '<1% · 30m')
 })
 
+function detailById(rows: ReturnType<typeof collectUsageRows>, id: string): string {
+  return rows.find((row) => row.id === id)?.detail ?? ''
+}
+
+test('Claude Code のファイルが無くても他の 2 行は取得できる', () => {
+  const missingClaudeRaw: UsageRawSources = { ...raw, claude: [] }
+
+  const rows = collectUsageRows(missingClaudeRaw, NOW)
+
+  assert.deepEqual(rows, [
+    { id: 'claude-code', title: 'Claude Code', detail: '取得不可' },
+    { id: 'codex', title: 'Codex 7d', detail: '42% · 1d 3h' },
+    { id: 'boundless', title: 'Boundless', detail: '25% $25.13 · 2d 4h' },
+  ])
+})
+
+test('空入力の行だけ取得不可にして他の行は残す', () => {
+  const emptyRaw: UsageRawSources = { ...raw, codex: '', boundless: '' }
+
+  const rows = collectUsageRows(emptyRaw, NOW)
+
+  assert.equal(detailById(rows, 'claude-code'), '37% · 2h 15m')
+  assert.deepEqual(rows[1], { id: 'codex', title: 'Codex', detail: '取得不可' })
+  assert.deepEqual(rows[2], { id: 'boundless', title: 'Boundless', detail: '取得不可' })
+})
+
+test('壊れた JSON や null の行だけ取得不可になる', () => {
+  const brokenRaw: UsageRawSources = {
+    claude: [{ path: '/x.json', mtimeMs: NOW.getTime(), contents: 'null' }],
+    codex: 'null',
+    boundless: 'not a valid output',
+  }
+
+  const rows = collectUsageRows(brokenRaw, NOW)
+
+  assert.deepEqual(rows, [
+    { id: 'claude-code', title: 'Claude Code', detail: '取得不可' },
+    { id: 'codex', title: 'Codex', detail: '取得不可' },
+    { id: 'boundless', title: 'Boundless', detail: '取得不可' },
+  ])
+})
+
+test('malformed な JSON 文字列の行だけ取得不可にして他の行は影響を受けない', () => {
+  const malformedRaw: UsageRawSources = { ...raw, codex: '{' }
+
+  const rows = collectUsageRows(malformedRaw, NOW)
+
+  assert.equal(detailById(rows, 'claude-code'), '37% · 2h 15m')
+  assert.equal(detailById(rows, 'codex'), '取得不可')
+  assert.equal(detailById(rows, 'boundless'), '25% $25.13 · 2d 4h')
+})
+
+test('欠けている raw フィールドや null でも行ごとに取得不可を返す', () => {
+  const nullRaw = { claude: null, codex: null, boundless: null } as unknown as UsageRawSources
+
+  const rows = collectUsageRows(nullRaw, NOW)
+
+  assert.deepEqual(rows.map((row) => row.detail), ['取得不可', '取得不可', '取得不可'])
+})
+
+test('数値でない割合は取得不可になる', () => {
+  const invalidRaw: UsageRawSources = {
+    claude: [
+      {
+        path: '/x.json',
+        mtimeMs: NOW.getTime(),
+        contents: JSON.stringify({ sessionUsage: '37', sessionResetAt: '2027-01-22T05:15:00.000Z' }),
+      },
+    ],
+    codex: JSON.stringify({
+      rateLimits: { primary: { usedPercent: '42', resetsAt: codexResetsAt } },
+    }),
+    boundless: raw.boundless,
+  }
+
+  const rows = collectUsageRows(invalidRaw, NOW)
+
+  assert.equal(detailById(rows, 'claude-code'), '取得不可')
+  assert.equal(detailById(rows, 'codex'), '取得不可')
+  assert.equal(detailById(rows, 'boundless'), '25% $25.13 · 2d 4h')
+})
+
+test('範囲外や NaN の割合は取得不可になる', () => {
+  const negativeRaw: UsageRawSources = {
+    ...raw,
+    claude: [
+      {
+        path: '/x.json',
+        mtimeMs: NOW.getTime(),
+        contents: JSON.stringify({ sessionUsage: -1, sessionResetAt: '2027-01-22T05:15:00.000Z' }),
+      },
+    ],
+    codex: JSON.stringify({
+      rateLimits: { primary: { usedPercent: null, resetsAt: codexResetsAt } },
+    }),
+  }
+
+  assert.equal(detailById(collectUsageRows(negativeRaw, NOW), 'claude-code'), '取得不可')
+  assert.equal(detailById(collectUsageRows(negativeRaw, NOW), 'codex'), '取得不可')
+})
+
+test('不正な日時の行だけ取得不可になる', () => {
+  const invalidDateRaw: UsageRawSources = {
+    claude: [
+      {
+        path: '/x.json',
+        mtimeMs: NOW.getTime(),
+        contents: JSON.stringify({ sessionUsage: 37, sessionResetAt: 'not-a-date' }),
+      },
+    ],
+    codex: JSON.stringify({
+      rateLimits: { primary: { usedPercent: 42, resetsAt: Number.NaN } },
+    }),
+    boundless: 'plan: Pro, used $25.1250, left $74.8750, until not-a-date, overage off',
+  }
+
+  const rows = collectUsageRows(invalidDateRaw, NOW)
+
+  assert.deepEqual(rows.map((row) => row.detail), ['取得不可', '取得不可', '取得不可'])
+})
+
+test('リセット時刻を過ぎた行は古い割合ではなく更新待ちを表示する', () => {
+  const expiredRaw: UsageRawSources = {
+    claude: [
+      claudeFile(37, new Date('2027-01-22T02:59:00.000Z'), '2027-01-22T03:00:00.000Z'),
+    ],
+    codex: JSON.stringify({
+      rateLimitsByLimitId: {
+        codex: {
+          primary: {
+            usedPercent: 42,
+            resetsAt: NOW.getTime() / 1000,
+            windowDurationMins: 10080,
+          },
+        },
+      },
+    }),
+    boundless: 'plan: Pro, used $25.1250, left $74.8750, until 2027-01-22T02:59:59.000Z, overage off',
+  }
+
+  const rows = collectUsageRows(expiredRaw, NOW)
+
+  assert.deepEqual(rows.map((row) => row.detail), ['更新待ち', '更新待ち', '更新待ち'])
+})
+
+test('次のスナップショットで残り時間が減り、壊れた行以外は変わらない', () => {
+  const first = collectUsageRows(raw, NOW)
+  const nextNow = new Date(NOW.getTime() + 60_000)
+  const next = collectUsageRows({ ...raw, codex: '{' }, nextNow)
+
+  assert.equal(detailById(first, 'claude-code'), '37% · 2h 15m')
+  assert.equal(detailById(next, 'claude-code'), '37% · 2h 14m')
+  assert.equal(detailById(first, 'boundless'), '25% $25.13 · 2d 4h')
+  assert.equal(detailById(next, 'boundless'), '25% $25.13 · 2d 4h')
+  assert.equal(detailById(next, 'codex'), '取得不可')
+})
+
 test('formatCountdown は分を切り上げて h/m と d/h の境界を切り替える', () => {
   const cases: [number, string][] = [
     [-1, '0m'],

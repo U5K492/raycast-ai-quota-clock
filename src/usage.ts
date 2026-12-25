@@ -36,6 +36,9 @@ type CodexResult = {
   }
 }
 
+const UNAVAILABLE = '取得不可'
+const WAITING = '更新待ち'
+
 function formatPercent(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return '0%'
   const rounded = Math.round(value)
@@ -58,61 +61,133 @@ export function formatCountdown(ms: number): string {
   return hours > 0 ? `${days}d ${hours}h` : `${days}d`
 }
 
-function claudeRow(files: UsageRawSources['claude'], now: Date): UsageRow {
-  const newest = [...files].sort((a, b) => b.mtimeMs - a.mtimeMs)[0]
-  if (!newest) throw new Error('Claude Code usage file not found')
-  const usage = JSON.parse(newest.contents) as ClaudeUsage
-  const resetMs = Date.parse(usage.sessionResetAt) - now.getTime()
-  const ageMs = now.getTime() - newest.mtimeMs
+function unavailableRow(id: UsageRow['id'], title: string): UsageRow {
+  return { id, title, detail: UNAVAILABLE }
+}
+
+function validPercent(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100
+}
+
+function validTimestampMs(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 8.64e15
+}
+
+function parseDateMs(value: unknown): number | null {
+  if (typeof value !== 'string') return null
+  const ms = Date.parse(value)
+  return Number.isFinite(ms) ? ms : null
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function claudeRow(files: unknown, now: Date): UsageRow {
+  const title = 'Claude Code'
+  if (!Array.isArray(files) || files.length === 0) return unavailableRow('claude-code', title)
+  const newest = [...files]
+    .filter((file) => isObject(file) && typeof file.contents === 'string' && validTimestampMs(file.mtimeMs))
+    .sort((a, b) => Number(b.mtimeMs) - Number(a.mtimeMs))[0]
+  if (!newest) return unavailableRow('claude-code', title)
+  let usage: unknown
+  try {
+    usage = JSON.parse(newest.contents as string)
+  } catch {
+    return unavailableRow('claude-code', title)
+  }
+  if (!isObject(usage)) return unavailableRow('claude-code', title)
+  const typed = usage as Partial<ClaudeUsage>
+  const sessionUsage = typed.sessionUsage
+  if (!validPercent(sessionUsage)) return unavailableRow('claude-code', title)
+  const resetAtMs = parseDateMs(typed.sessionResetAt)
+  if (resetAtMs === null) return unavailableRow('claude-code', title)
+  const resetMs = resetAtMs - now.getTime()
+  if (resetMs <= 0) return { id: 'claude-code', title, detail: WAITING }
+  const ageMs = now.getTime() - Number(newest.mtimeMs)
   const cache = ageMs >= 10 * 60_000 ? ` · cache ${formatCountdown(ageMs)}` : ''
   return {
     id: 'claude-code',
-    title: 'Claude Code',
-    detail: `${formatPercent(usage.sessionUsage)} · ${formatCountdown(resetMs)}${cache}`,
+    title,
+    detail: `${formatPercent(sessionUsage)} · ${formatCountdown(resetMs)}${cache}`,
   }
 }
 
-function codexWindowLabel(minutes: number | undefined): string | null {
-  if (!Number.isFinite(minutes) || !minutes || minutes <= 0) return null
+function codexWindowLabel(minutes: unknown): string | null {
+  if (typeof minutes !== 'number' || !Number.isFinite(minutes) || minutes <= 0) return null
   if (minutes % 1440 === 0) return `${minutes / 1440}d`
   if (minutes % 60 === 0) return `${minutes / 60}h`
   return `${minutes}m`
 }
 
-function codexRow(contents: string, now: Date): UsageRow {
-  const result = JSON.parse(contents) as CodexResult
-  const limit = (result.rateLimitsByLimitId?.codex ?? result.rateLimits)?.primary
-  if (!limit) throw new Error('Codex rate limit not found')
-  const windowLabel = codexWindowLabel(limit.windowDurationMins)
+function codexRow(contents: unknown, now: Date): UsageRow {
+  if (typeof contents !== 'string' || contents === '') return unavailableRow('codex', 'Codex')
+  let result: unknown
+  try {
+    result = JSON.parse(contents)
+  } catch {
+    return unavailableRow('codex', 'Codex')
+  }
+  if (!isObject(result)) return unavailableRow('codex', 'Codex')
+  const typed = result as CodexResult
+  const limit = (typed.rateLimitsByLimitId?.codex ?? typed.rateLimits)?.primary
+  if (!isObject(limit)) return unavailableRow('codex', 'Codex')
+  const typedLimit = limit as Partial<CodexRateLimit>
+  const windowLabel = codexWindowLabel(typedLimit.windowDurationMins)
+  const title = windowLabel ? `Codex ${windowLabel}` : 'Codex'
+  const usedPercent = typedLimit.usedPercent
+  const resetsAt = typedLimit.resetsAt
+  if (!validPercent(usedPercent) || typeof resetsAt !== 'number') {
+    return unavailableRow('codex', title)
+  }
+  const resetsAtMs = resetsAt * 1000
+  if (!validTimestampMs(resetsAtMs)) return unavailableRow('codex', title)
+  const resetMs = resetsAtMs - now.getTime()
+  if (resetMs <= 0) return { id: 'codex', title, detail: WAITING }
   return {
     id: 'codex',
-    title: windowLabel ? `Codex ${windowLabel}` : 'Codex',
-    detail: `${formatPercent(limit.usedPercent)} · ${formatCountdown(limit.resetsAt * 1000 - now.getTime())}`,
+    title,
+    detail: `${formatPercent(usedPercent)} · ${formatCountdown(resetMs)}`,
   }
 }
 
-function boundlessRow(output: string, now: Date): UsageRow {
+function boundlessRow(output: unknown, now: Date): UsageRow {
+  const title = 'Boundless'
+  if (typeof output !== 'string' || output === '') return unavailableRow('boundless', title)
   const line = output.split(/\r?\n/)[0] ?? ''
   const usedMatch = /used \$(\d+(?:\.\d+)?)/.exec(line)
   const leftMatch = /left \$(\d+(?:\.\d+)?)/.exec(line)
   const untilMatch = /until ([^,\s]+)/.exec(line)
-  if (!usedMatch || !leftMatch || !untilMatch) throw new Error('Boundless credits output not understood')
+  if (!usedMatch || !leftMatch || !untilMatch) return unavailableRow('boundless', title)
   const used = Number(usedMatch[1])
   const left = Number(leftMatch[1])
+  if (!Number.isFinite(used) || !Number.isFinite(left)) return unavailableRow('boundless', title)
+  const resetAtMs = parseDateMs(untilMatch[1])
+  if (resetAtMs === null) return unavailableRow('boundless', title)
+  const resetMs = resetAtMs - now.getTime()
+  if (resetMs <= 0) return { id: 'boundless', title, detail: WAITING }
   const total = used + left
   const percentage = total > 0 ? (used / total) * 100 : 0
-  const resetMs = Date.parse(untilMatch[1]) - now.getTime()
   return {
     id: 'boundless',
-    title: 'Boundless',
+    title,
     detail: `${formatPercent(percentage)} $${used.toFixed(2)} · ${formatCountdown(resetMs)}`,
   }
 }
 
+function safeRow(build: () => UsageRow, id: UsageRow['id'], title: string): UsageRow {
+  try {
+    return build()
+  } catch {
+    return unavailableRow(id, title)
+  }
+}
+
 export function collectUsageRows(raw: UsageRawSources, now: Date): UsageRow[] {
+  const sources = (raw ?? {}) as Partial<UsageRawSources>
   return [
-    claudeRow(raw.claude, now),
-    codexRow(raw.codex, now),
-    boundlessRow(raw.boundless, now),
+    safeRow(() => claudeRow(sources.claude, now), 'claude-code', 'Claude Code'),
+    safeRow(() => codexRow(sources.codex, now), 'codex', 'Codex'),
+    safeRow(() => boundlessRow(sources.boundless, now), 'boundless', 'Boundless'),
   ]
 }
